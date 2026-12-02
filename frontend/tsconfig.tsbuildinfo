@@ -1,0 +1,1 @@
+{"root":["./src/app.tsx","./src/main.tsx","./src/vite-env.d.ts","./src/components/comprobanteordenprint.tsx","./src/components/ordenservicioform.tsx","./src/schemas/ordenservicioschema.ts","./src/services/api.ts","./src/types/ordenservicio.ts"],"version":"5.8.3"}

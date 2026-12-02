@@ -1,0 +1,41 @@
+@import "tailwindcss";
+
+/* ============================================================================
+   ESTILOS DE IMPRESIÓN OPTIMIZADOS PARA A5 (148mm) Y TICKET TÉRMICO (80mm)
+   ============================================================================ */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #000000 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+
+  .print-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 auto !important;
+    page-break-inside: avoid;
+  }
+
+  .print-sheet--a5 {
+    width: 148mm !important;
+    min-height: 200mm !important;
+    padding: 8mm !important;
+    font-size: 10px !important;
+  }
+
+  .print-sheet--ticket80 {
+    width: 76mm !important;
+    padding: 3mm !important;
+    font-size: 9px !important;
+  }
+}
+
+@page {
+  margin: 4mm;
+}
