@@ -17,7 +17,13 @@ public sealed record EquipoOrdenRequest(
     int MarcaId,
     string Modelo,
     string? NumeroSerie,
-    string? Color
+    string? Color,
+    string FallaReportada,
+    string? DiagnosticoTecnico,
+    string? AccesoriosEntregados,
+    string? ClaveAccesoEquipo,
+    bool EsGarantiaTienda,
+    IReadOnlyList<ChecklistItemRequest> Checklist
 );
 
 public sealed record ChecklistItemRequest(
@@ -36,17 +42,12 @@ public sealed record DetalleConceptoRequest(
 
 public sealed record CrearOrdenServicioRequest(
     ClienteOrdenRequest Cliente,
-    EquipoOrdenRequest Equipo,
+    IReadOnlyList<EquipoOrdenRequest> Equipos,
     int UsuarioReceptorId,
     int UsuarioAsignadoId,
     string Prioridad,
-    string FallaReportada,
-    string? DiagnosticoTecnico,
-    string? AccesoriosEntregados,
-    string? ClaveAccesoEquipo,
+    string? TipoIntervencion,
     DateTime? FechaEstimadaEntrega,
-    bool EsGarantiaTienda,
-    IReadOnlyList<ChecklistItemRequest> Checklist,
     IReadOnlyList<DetalleConceptoRequest> Detalles
 );
 
@@ -54,6 +55,18 @@ public sealed record CambiarEstadoOrdenRequest(
     int UsuarioId,
     string EstadoNuevo,
     string? Comentario
+);
+
+public sealed record DiagnosticoEquipoRequest(
+    int OrdenServicioEquipoId,
+    string? DiagnosticoTecnico
+);
+
+public sealed record ActualizarOrdenRequest(
+    IReadOnlyList<DetalleConceptoRequest>? DetallesAgregar,
+    IReadOnlyList<DiagnosticoEquipoRequest>? Diagnosticos,
+    string? Prioridad,
+    DateTime? FechaEstimadaEntrega
 );
 
 public sealed record ChecklistItemDto(
@@ -95,10 +108,13 @@ public sealed record TotalesOrdenDto(
 public sealed record OrdenServicioDto(
     int OrdenServicioId,
     string CodigoOrden,
+    string? TokenSeguimiento,
     string EstadoActual,
     string Prioridad,
+    string TipoIntervencion,
     DateTime FechaIngreso,
     DateTime? FechaEstimadaEntrega,
+    DateTime? FechaEntregaReal,
     bool EsGarantiaTienda,
     string FallaReportada,
     string? DiagnosticoTecnico,
@@ -106,9 +122,9 @@ public sealed record OrdenServicioDto(
     string? ClaveAccesoEquipo,
     ClienteResumenDto Cliente,
     EquipoResumenDto Equipo,
+    IReadOnlyList<EquipoDetalleDto> Equipos,
     string ReceptorNombre,
     string TecnicoAsignadoNombre,
-    IReadOnlyList<ChecklistItemDto> Checklist,
     IReadOnlyList<DetalleLineaDto> Detalles,
     IReadOnlyList<HistorialEstadoDto> Historial,
     TotalesOrdenDto Totales
@@ -131,6 +147,22 @@ public sealed record EquipoResumenDto(
     string Modelo,
     string? NumeroSerie,
     string? Color
+);
+
+public sealed record EquipoDetalleDto(
+    int OrdenServicioEquipoId,
+    int EquipoClienteId,
+    string TipoEquipo,
+    string Marca,
+    string Modelo,
+    string? NumeroSerie,
+    string? Color,
+    string FallaReportada,
+    string? DiagnosticoTecnico,
+    string? AccesoriosEntregados,
+    string? ClaveAccesoEquipo,
+    bool EsGarantiaTienda,
+    IReadOnlyList<ChecklistItemDto> Checklist
 );
 
 public sealed record CatalogosRecepcionDto(
@@ -156,4 +188,23 @@ public sealed record TecnicoResumenDto(
     string NombreCompleto,
     string? Especialidad,
     string RolCodigo
+);
+
+public sealed record OrdenServicioResumenDto(
+    int OrdenServicioId,
+    string CodigoOrden,
+    string EstadoActual,
+    string Prioridad,
+    DateTime FechaIngreso,
+    DateTime? FechaEstimadaEntrega,
+    string ClienteNombre,
+    string ClienteTipoDocumento,
+    string ClienteNumeroDocumento,
+    string EquipoDescripcion,
+    string TecnicoNombre,
+    decimal TotalConIgv,
+    bool EsGarantiaTienda,
+    int UsuarioAsignadoId,
+    int UsuarioReceptorId,
+    int EquiposCantidad
 );

@@ -42,6 +42,8 @@ public sealed class Usuario
     public string PasswordHash { get; set; } = string.Empty;
     public string? Especialidad { get; set; }
     public bool Activo { get; set; } = true;
+    public int IntentosFallidos { get; set; }
+    public DateTime? BloqueadoHasta { get; set; }
     public int? CreadoPorUsuarioId { get; set; }
     public DateTime? UltimoAcceso { get; set; }
     public DateTime FechaCreacion { get; set; }

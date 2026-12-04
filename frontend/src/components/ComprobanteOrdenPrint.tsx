@@ -1,43 +1,62 @@
 import { useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { ArrowLeft, Printer } from 'lucide-react';
+import { EMPRESA } from '../config/empresa';
 import type { OrdenServicioDto } from '../types/ordenServicio';
+
+/** Fin de la garantía de 30 días calendario desde la entrega real. */
+function finGarantia30Dias(fechaEntregaReal: string): string {
+  const fin = new Date(new Date(fechaEntregaReal).getTime() + 30 * 24 * 60 * 60 * 1000);
+  return fin.toLocaleDateString('es-PE', { dateStyle: 'long' });
+}
 
 interface Props {
   orden: OrdenServicioDto;
   onNuevaOrden: () => void;
+  textoVolver?: string;
 }
 
 type FormatoImpresion = 'a5' | 'ticket80';
 
-export function ComprobanteOrdenPrint({ orden, onNuevaOrden }: Props) {
+export function ComprobanteOrdenPrint({
+  orden,
+  onNuevaOrden,
+  textoVolver = 'Nueva Orden de Servicio',
+}: Props) {
   const [formato, setFormato] = useState<FormatoImpresion>('a5');
-  const urlSeguimiento = `${window.location.origin}/seguimiento/${orden.codigoOrden}`;
+  const tokenSeguimiento = orden.tokenSeguimiento ?? '';
+  const urlSeguimiento = `${window.location.origin}/seguimiento/${orden.codigoOrden}${
+    tokenSeguimiento ? `?t=${encodeURIComponent(tokenSeguimiento)}` : ''
+  }`;
   const fechaFormateada = new Date(orden.fechaIngreso).toLocaleString('es-PE', {
     dateStyle: 'short',
     timeStyle: 'short',
   });
+  const entregaFormateada = orden.fechaEstimadaEntrega
+    ? new Date(orden.fechaEstimadaEntrega).toLocaleString('es-PE', {
+        dateStyle: 'short',
+        timeStyle: 'short',
+      })
+    : null;
 
   return (
     <div className="space-y-4">
       {/* Barra de controles (oculta al imprimir) */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
-        <button
-          type="button"
-          onClick={onNuevaOrden}
-          className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
-        >
+      <div className="no-print card flex flex-wrap items-center justify-between gap-3 p-4">
+        <button type="button" onClick={onNuevaOrden} className="btn-outline">
           <ArrowLeft className="h-4 w-4" />
-          Nueva Orden de Servicio
+          {textoVolver}
         </button>
 
         <div className="flex items-center gap-3">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-1 text-xs font-medium">
+          <div className="inline-flex rounded-xl border border-slate-200 bg-slate-100 p-1 text-xs font-semibold">
             <button
               type="button"
               onClick={() => setFormato('a5')}
-              className={`rounded-md px-3 py-1.5 ${
-                formato === 'a5' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600'
+              className={`rounded-lg px-3 py-1.5 transition ${
+                formato === 'a5'
+                  ? 'bg-white text-brand-800 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
               }`}
             >
               Formato A5 (148mm)
@@ -45,19 +64,17 @@ export function ComprobanteOrdenPrint({ orden, onNuevaOrden }: Props) {
             <button
               type="button"
               onClick={() => setFormato('ticket80')}
-              className={`rounded-md px-3 py-1.5 ${
-                formato === 'ticket80' ? 'bg-white text-blue-600 shadow-sm' : 'text-slate-600'
+              className={`rounded-lg px-3 py-1.5 transition ${
+                formato === 'ticket80'
+                  ? 'bg-white text-brand-800 shadow-sm'
+                  : 'text-slate-500 hover:text-slate-700'
               }`}
             >
               Ticket Térmico 80mm
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-          >
+          <button type="button" onClick={() => window.print()} className="btn-primary">
             <Printer className="h-4 w-4" />
             Imprimir Comprobante
           </button>
@@ -74,14 +91,26 @@ export function ComprobanteOrdenPrint({ orden, onNuevaOrden }: Props) {
       >
         {/* Cabecera */}
         <header className="flex items-start justify-between gap-3 border-b border-dashed border-slate-400 pb-3">
-          <div>
-            <h1 className="text-sm font-bold uppercase tracking-wide">
-              TECHSTORE PERÚ S.A.C. — SOPORTE TÉCNICO
-            </h1>
-            <p className="text-[11px] text-slate-600">RUC: 20601234567 | Av. Wilson 1234, Lima</p>
-            <p className="text-[11px] text-slate-600">WhatsApp Taller: 999 111 222</p>
-            <div className="mt-2 inline-block rounded border border-slate-800 px-2 py-0.5 font-bold">
-              ORDEN DE SERVICIO: {orden.codigoOrden}
+          <div className="flex items-start gap-2.5">
+            <img
+              src="/logo-tecsin.jpg"
+              alt="TECSIN"
+              className={`shrink-0 rounded-md object-contain ${formato === 'a5' ? 'h-12 w-12' : 'h-10 w-10'}`}
+            />
+            <div>
+              <h1 className="text-sm font-bold uppercase leading-snug tracking-wide">
+                {EMPRESA.nombre}
+              </h1>
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-600">
+                Soporte Técnico
+              </p>
+              <p className="text-[11px] text-slate-600">
+                {EMPRESA.ruc} | {EMPRESA.direccion}
+              </p>
+              <p className="text-[11px] text-slate-600">{EMPRESA.telefono}</p>
+              <div className="mt-2 inline-block rounded border border-slate-800 px-2 py-0.5 font-bold">
+                ORDEN DE SERVICIO: {orden.codigoOrden}
+              </div>
             </div>
           </div>
 
@@ -112,6 +141,10 @@ export function ComprobanteOrdenPrint({ orden, onNuevaOrden }: Props) {
               <span className="font-semibold">Fecha Ingreso:</span> {fechaFormateada}
             </p>
             <p>
+              <span className="font-semibold">Entrega estimada:</span>{' '}
+              {entregaFormateada ?? 'Por confirmar'}
+            </p>
+            <p>
               <span className="font-semibold">Estado:</span> {orden.estadoActual} (Prioridad:{' '}
               {orden.prioridad})
             </p>
@@ -121,48 +154,63 @@ export function ComprobanteOrdenPrint({ orden, onNuevaOrden }: Props) {
           </div>
         </section>
 
-        {/* Detalle del Equipo */}
+        {/* Detalle de los Equipos */}
         <section className="mt-2.5 border-b border-dashed border-slate-300 pb-2.5">
-          <p className="font-bold uppercase">Equipo Recibido</p>
-          <p>
-            {orden.equipo.tipoEquipo} {orden.equipo.marca} — Modelo: {orden.equipo.modelo}
+          <p className="font-bold uppercase">
+            Equipos Recibidos ({orden.equipos.length})
           </p>
-          <p>
-            S/N: {orden.equipo.numeroSerie ?? 'NO REGISTRA'} | Color:{' '}
-            {orden.equipo.color ?? 'N/E'} | Garantía Tienda: {orden.esGarantiaTienda ? 'SÍ' : 'NO'}
-          </p>
-          <p>
-            <span className="font-semibold">Accesorios:</span>{' '}
-            {orden.accesoriosEntregados || 'Ninguno'}
-          </p>
-          <p className="mt-1">
-            <span className="font-semibold">Falla Reportada:</span> {orden.fallaReportada}
-          </p>
-          {orden.diagnosticoTecnico && (
-            <p>
-              <span className="font-semibold">Diagnóstico Inicial:</span>{' '}
-              {orden.diagnosticoTecnico}
-            </p>
-          )}
+          <div className="mt-1 space-y-2">
+            {orden.equipos.map((equipo, indice) => {
+              const itemsConObservacion = equipo.checklist.filter(
+                (item) =>
+                  item.estadoItem !== 'OK' ||
+                  (item.observacion !== null && item.observacion.trim() !== '')
+              );
+              return (
+                <div
+                  key={`${equipo.equipoClienteId}-${indice}`}
+                  className="border-l-2 border-slate-300 pl-2"
+                >
+                  <p className="font-semibold">
+                    {indice + 1}. {equipo.tipoEquipo} {equipo.marca} — Modelo: {equipo.modelo}
+                  </p>
+                  <p>
+                    Color: {equipo.color ?? 'N/E'} | Garantía Tienda:{' '}
+                    {equipo.esGarantiaTienda ? 'SÍ' : 'NO'}
+                  </p>
+                  <p>
+                    <span className="font-semibold">Accesorios:</span>{' '}
+                    {equipo.accesoriosEntregados || 'Ninguno'}
+                  </p>
+                  <p>
+                    <span className="font-semibold">Falla Reportada:</span> {equipo.fallaReportada}
+                  </p>
+                  {equipo.diagnosticoTecnico && (
+                    <p>
+                      <span className="font-semibold">Diagnóstico Inicial:</span>{' '}
+                      {equipo.diagnosticoTecnico}
+                    </p>
+                  )}
+                  {equipo.checklist.length > 0 && (
+                    <p className="mt-0.5 text-[10px]">
+                      <span className="font-semibold">Estado físico:</span>{' '}
+                      {itemsConObservacion.length === 0
+                        ? 'Todo conforme (OK)'
+                        : itemsConObservacion
+                            .map(
+                              (item) =>
+                                `${item.descripcion} [${item.estadoItem}${
+                                  item.observacion ? ` ${item.observacion}` : ''
+                                }]`
+                            )
+                            .join(' · ')}
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </section>
-
-        {/* Checklist Físico Resumido */}
-        {orden.checklist.length > 0 && (
-          <section className="mt-2.5 border-b border-dashed border-slate-300 pb-2.5">
-            <p className="mb-1 font-bold uppercase">Estado Físico de Recepción</p>
-            <ul className="space-y-0.5">
-              {orden.checklist.map((item) => (
-                <li key={item.itemChecklistId} className="flex justify-between gap-2">
-                  <span>• {item.descripcion}</span>
-                  <span className="shrink-0 font-semibold">
-                    [{item.estadoItem}]
-                    {item.observacion ? ` ${item.observacion}` : ''}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
 
         {/* Detalle Económico */}
         {orden.detalles.length > 0 && (
@@ -186,9 +234,7 @@ export function ComprobanteOrdenPrint({ orden, onNuevaOrden }: Props) {
                 ))}
               </tbody>
             </table>
-            <div className="mt-1.5 space-y-0.5 text-right">
-              <p>Op. Gravada: S/ {orden.totales.subTotalGravado.toFixed(2)}</p>
-              <p>IGV (18%): S/ {orden.totales.igv18.toFixed(2)}</p>
+            <div className="mt-1.5 text-right">
               <p className="text-xs font-bold">TOTAL: S/ {orden.totales.totalConIgv.toFixed(2)}</p>
             </div>
           </section>
@@ -197,6 +243,12 @@ export function ComprobanteOrdenPrint({ orden, onNuevaOrden }: Props) {
         {/* Cláusulas de Garantía y Abandono */}
         <section className="mt-2.5 text-[10px] leading-tight text-slate-700">
           <p className="font-bold uppercase">Condiciones del Servicio y Garantía</p>
+          {orden.estadoActual === 'ENTREGADO' && orden.fechaEntregaReal && (
+            <p className="mt-1 rounded bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800">
+              Garantía de 30 días calendario vigente hasta el{' '}
+              {finGarantia30Dias(orden.fechaEntregaReal)}
+            </p>
+          )}
           <ol className="mt-1 list-decimal space-y-0.5 pl-4">
             <li>
               El cliente declara haber respaldado su información; la tienda no se responsabiliza

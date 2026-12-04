@@ -33,12 +33,14 @@ public sealed class OrdenServicio
 {
     public int OrdenServicioId { get; set; }
     public string CodigoOrden { get; set; } = string.Empty;
+    public string? TokenSeguimiento { get; set; }
     public int ClienteId { get; set; }
     public int EquipoClienteId { get; set; }
     public int UsuarioReceptorId { get; set; }
     public int UsuarioAsignadoId { get; set; }
     public string EstadoActual { get; set; } = "RECIBIDO";
     public string Prioridad { get; set; } = "NORMAL";
+    public string TipoIntervencion { get; set; } = "REPARACION";
     public string FallaReportada { get; set; } = string.Empty;
     public string? DiagnosticoTecnico { get; set; }
     public string? AccesoriosEntregados { get; set; }
@@ -48,13 +50,40 @@ public sealed class OrdenServicio
     public DateTime? FechaEntregaReal { get; set; }
     public bool EsGarantiaTienda { get; set; }
 
+    /// <summary>Control de concurrencia optimista: detecta ediciones simultáneas.</summary>
+    public byte[] Version { get; set; } = [];
+
     public Cliente Cliente { get; set; } = null!;
     public EquipoCliente EquipoCliente { get; set; } = null!;
     public Usuario UsuarioReceptor { get; set; } = null!;
     public Usuario UsuarioAsignado { get; set; } = null!;
+    public ICollection<OrdenServicioEquipo> Equipos { get; set; } = [];
     public ICollection<OrdenChecklistRecepcion> ChecklistRecepcion { get; set; } = [];
     public ICollection<HistorialEstadoOS> HistorialEstados { get; set; } = [];
     public ICollection<DetalleOrdenServicio> Detalles { get; set; } = [];
+}
+
+/// <summary>
+/// Equipo recibido dentro de una orden. Una orden puede tener varios equipos, cada uno
+/// con su propia falla, diagnóstico, accesorios, clave y checklist físico.
+/// Los campos de equipo de <see cref="OrdenServicio"/> se conservan como espejo del
+/// primer equipo por compatibilidad histórica.
+/// </summary>
+public sealed class OrdenServicioEquipo
+{
+    public int OrdenServicioEquipoId { get; set; }
+    public int OrdenServicioId { get; set; }
+    public int EquipoClienteId { get; set; }
+    public int Posicion { get; set; } = 1;
+    public string FallaReportada { get; set; } = string.Empty;
+    public string? DiagnosticoTecnico { get; set; }
+    public string? AccesoriosEntregados { get; set; }
+    public string? ClaveAccesoEquipo { get; set; }
+    public bool EsGarantiaTienda { get; set; }
+
+    public OrdenServicio OrdenServicio { get; set; } = null!;
+    public EquipoCliente EquipoCliente { get; set; } = null!;
+    public ICollection<OrdenChecklistRecepcion> Checklist { get; set; } = [];
 }
 
 public sealed class ItemChecklist
@@ -66,11 +95,13 @@ public sealed class ItemChecklist
 
 public sealed class OrdenChecklistRecepcion
 {
+    public int OrdenServicioEquipoId { get; set; }
     public int OrdenServicioId { get; set; }
     public int ItemChecklistId { get; set; }
     public string EstadoItem { get; set; } = "OK";
     public string? Observacion { get; set; }
 
+    public OrdenServicioEquipo OrdenServicioEquipo { get; set; } = null!;
     public OrdenServicio OrdenServicio { get; set; } = null!;
     public ItemChecklist ItemChecklist { get; set; } = null!;
 }

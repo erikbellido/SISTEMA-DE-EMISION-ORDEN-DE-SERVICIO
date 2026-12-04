@@ -2,11 +2,14 @@ import { useEffect, useState } from 'react';
 import { useFieldArray, useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import {
+  Boxes,
   CheckCircle2,
   ClipboardList,
+  Copy,
   Laptop,
   Loader2,
   Plus,
+  Printer,
   Search,
   Trash2,
   UserCheck,
@@ -16,15 +19,63 @@ import {
   ordenServicioSchema,
   type OrdenServicioFormValues,
 } from '../schemas/ordenServicioSchema';
+import { useAuth } from '../auth/AuthContext';
 import { consultarClientePorDocumento, emitirOrdenServicio } from '../services/api';
-import type { CatalogosRecepcion, OrdenServicioDto } from '../types/ordenServicio';
+import { normalizarTelefono } from '../lib/telefono';
+import type {
+  CatalogosRecepcion,
+  CatalogoItemSimple,
+  OrdenServicioDto,
+} from '../types/ordenServicio';
 
 interface Props {
   catalogos: CatalogosRecepcion;
   onOrdenEmitida: (orden: OrdenServicioDto) => void;
 }
 
+const MAX_EQUIPOS = 5;
+
+const normalizarTexto = (valor: string) =>
+  valor
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+
+// Marcas que la tienda atiende según el tipo de equipo (sin entrada = todas)
+const MARCA_GENERICA = 'Genérico / Compatible';
+const MARCA_OTRO = 'Otro / Ensamblado';
+
+const MARCAS_POR_TIPO: Record<string, string[]> = {
+  impresora: ['Epson', 'Canon', 'Brother', 'HP', MARCA_GENERICA],
+  monitor: ['LG', 'Samsung', 'Acer', 'Dell', 'HP', 'Asus', MARCA_GENERICA],
+  laptop: ['Lenovo', 'HP', 'Dell', 'Asus', 'Acer', 'Apple', 'MSI', 'Samsung'],
+  'pc de escritorio': [
+    'Lenovo',
+    'HP',
+    'Dell',
+    'Asus',
+    'Acer',
+    'Apple',
+    'MSI',
+    'Samsung',
+    MARCA_GENERICA,
+    MARCA_OTRO,
+  ],
+  'all-in-one': ['Lenovo', 'HP', 'Dell', 'Asus', 'Acer', 'Apple', 'MSI', 'Samsung', 'LG', MARCA_GENERICA],
+};
+
+// Marcas que ya tienen un tipo asignado; las que se agreguen luego en
+// Catálogos se muestran en todos los tipos para que nunca queden ocultas.
+const MARCAS_CONOCIDAS = new Set(
+  Object.values(MARCAS_POR_TIPO).flat().map(normalizarTexto)
+);
+
+// Equipos con sistema operativo: solo ellos piden clave/patrón de acceso
+const TIPOS_CON_CLAVE = ['laptop', 'pc de escritorio', 'all-in-one'];
+
 export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
+  const { sesion } = useAuth();
   const [buscandoDoc, setBuscandoDoc] = useState(false);
   const [estadoBusqueda, setEstadoBusqueda] = useState<{
     tipo: 'cache' | 'externo' | 'manual' | 'error';
@@ -32,15 +83,57 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
   } | null>(null);
   const [errorEnvio, setErrorEnvio] = useState<string | null>(null);
 
-  const primerReceptorId = catalogos.tecnicos[0]?.usuarioId ?? 1;
-  const primerTecnicoId =
-    catalogos.tecnicos.find((t) => t.rolCodigo === 'TECNICO')?.usuarioId ?? primerReceptorId;
+  const miUsuarioId = sesion?.usuario.usuarioId ?? catalogos.tecnicos[0]?.usuarioId ?? 1;
+
+  function equipoVacio(tipoEquipoId?: number): OrdenServicioFormValues['equipos'][number] {
+    const tipoId = tipoEquipoId ?? catalogos.tiposEquipo[0]?.id ?? 1;
+    const marcasPermitidas = marcasDisponibles(tipoId);
+    return {
+      tipoEquipoId: tipoId,
+      marcaId: marcasPermitidas[0]?.id ?? catalogos.marcas[0]?.id ?? 1,
+      modelo: '',
+      color: '',
+      fallaReportada: '',
+      diagnosticoTecnico: '',
+      accesoriosEntregados: '',
+      claveAccesoEquipo: '',
+      esGarantiaTienda: false,
+      checklist: catalogos.itemsChecklist.map((item) => ({
+        itemChecklistId: item.id,
+        descripcion: item.nombre,
+        estadoItem: 'OK' as const,
+        observacion: '',
+      })),
+    };
+  }
+
+  function marcasDisponibles(tipoEquipoId: number): CatalogoItemSimple[] {
+    const tipoNombre = normalizarTexto(
+      catalogos.tiposEquipo.find((t) => t.id === tipoEquipoId)?.nombre ?? ''
+    );
+    const permitidas = MARCAS_POR_TIPO[tipoNombre];
+    if (!permitidas) return catalogos.marcas;
+    const posicion = new Map(
+      permitidas.map((nombre, indice) => [normalizarTexto(nombre), indice])
+    );
+    return catalogos.marcas
+      .filter((m) => {
+        const clave = normalizarTexto(m.nombre);
+        return posicion.has(clave) || !MARCAS_CONOCIDAS.has(clave);
+      })
+      .sort(
+        (a, b) =>
+          (posicion.get(normalizarTexto(a.nombre)) ?? Number.MAX_SAFE_INTEGER) -
+          (posicion.get(normalizarTexto(b.nombre)) ?? Number.MAX_SAFE_INTEGER)
+      );
+  }
 
   const {
     register,
     control,
     handleSubmit,
     setValue,
+    getValues,
     watch,
     formState: { errors, isSubmitting },
   } = useForm<OrdenServicioFormValues>({
@@ -50,40 +143,25 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
         tipoDocumento: 'DNI',
         numeroDocumento: '',
         nombres: '',
-        apellidoPaterno: '',
-        apellidoMaterno: '',
         direccionFiscal: '',
         telefono: '',
-        correo: '',
         origenDatos: 'MANUAL',
       },
-      equipo: {
-        tipoEquipoId: catalogos.tiposEquipo[0]?.id ?? 1,
-        marcaId: catalogos.marcas[0]?.id ?? 1,
-        modelo: '',
-        numeroSerie: '',
-        color: '',
-      },
-      usuarioReceptorId: primerReceptorId,
-      usuarioAsignadoId: primerTecnicoId,
+      equipos: [equipoVacio()],
+      usuarioReceptorId: miUsuarioId,
+      usuarioAsignadoId: miUsuarioId,
       prioridad: 'NORMAL',
-      fallaReportada: '',
-      diagnosticoTecnico: '',
-      accesoriosEntregados: '',
-      claveAccesoEquipo: '',
+      tipoIntervencion: 'REPARACION',
       fechaEstimadaEntrega: '',
-      esGarantiaTienda: false,
-      checklist: catalogos.itemsChecklist.map((item) => ({
-        itemChecklistId: item.id,
-        descripcion: item.nombre,
-        estadoItem: 'OK',
-        observacion: '',
-      })),
       detalles: [],
     },
   });
 
-  const { fields: checklistFields } = useFieldArray({ control, name: 'checklist' });
+  const {
+    fields: equiposFields,
+    append: appendEquipo,
+    remove: removeEquipo,
+  } = useFieldArray({ control, name: 'equipos' });
   const {
     fields: detalleFields,
     append: appendDetalle,
@@ -93,6 +171,14 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
   const tipoDocumento = watch('cliente.tipoDocumento');
   const numeroDocumento = watch('cliente.numeroDocumento');
   const detallesWatch = watch('detalles');
+  const equiposWatch = watch('equipos');
+  const registroTelefono = register('cliente.telefono');
+
+  // El técnico que inicia sesión queda asignado automáticamente como responsable
+  useEffect(() => {
+    setValue('usuarioReceptorId', miUsuarioId);
+    setValue('usuarioAsignadoId', miUsuarioId);
+  }, [miUsuarioId, setValue]);
 
   // Auto-detecta DNI (8) o RUC (11) y dispara búsqueda reactiva
   useEffect(() => {
@@ -130,12 +216,14 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
     try {
       const data = await consultarClientePorDocumento(numero);
       setValue('cliente.tipoDocumento', data.tipoDocumento, { shouldValidate: true });
-      setValue('cliente.nombres', data.nombres, { shouldValidate: true });
-      setValue('cliente.apellidoPaterno', data.apellidoPaterno ?? '', { shouldValidate: true });
-      setValue('cliente.apellidoMaterno', data.apellidoMaterno ?? '');
+      setValue(
+        'cliente.nombres',
+        data.nombreCompleto ||
+          [data.nombres, data.apellidoPaterno, data.apellidoMaterno].filter(Boolean).join(' '),
+        { shouldValidate: true }
+      );
       setValue('cliente.direccionFiscal', data.direccionFiscal ?? '');
-      setValue('cliente.telefono', data.telefono ?? '');
-      setValue('cliente.correo', data.correo ?? '');
+      setValue('cliente.telefono', normalizarTelefono(data.telefono), { shouldValidate: true });
       setValue('cliente.origenDatos', data.origenDatos);
 
       setEstadoBusqueda({
@@ -156,6 +244,35 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
     } finally {
       setBuscandoDoc(false);
     }
+  }
+
+  function cambiarTipoEquipo(index: number, valor: string) {
+    const tipoId = Number(valor) || 0;
+    const permitidas = marcasDisponibles(tipoId);
+    const marcaActual = getValues(`equipos.${index}.marcaId`);
+    if (!permitidas.some((m) => m.id === marcaActual)) {
+      setValue(`equipos.${index}.marcaId`, permitidas[0]?.id ?? catalogos.marcas[0]?.id ?? 1, {
+        shouldValidate: true,
+      });
+    }
+
+    const tipoNombre = normalizarTexto(
+      catalogos.tiposEquipo.find((t) => t.id === tipoId)?.nombre ?? ''
+    );
+    if (!TIPOS_CON_CLAVE.includes(tipoNombre)) {
+      setValue(`equipos.${index}.claveAccesoEquipo`, '');
+    }
+  }
+
+  function copiarFallaDesdePrimero(index: number) {
+    setValue(`equipos.${index}.fallaReportada`, getValues('equipos.0.fallaReportada'), {
+      shouldValidate: true,
+    });
+  }
+
+  function agregarEquipo() {
+    if (equiposFields.length >= MAX_EQUIPOS) return;
+    appendEquipo(equipoVacio());
   }
 
   function agregarConcepto() {
@@ -179,14 +296,13 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
     }
   }
 
-  // Cálculo en vivo en Soles (PEN) con IGV 18% incluido
-  const totalConIgv = (detallesWatch ?? []).reduce((acc, item) => {
+  // Cálculo en vivo del presupuesto en Soles (PEN). Es una orden de
+  // servicio: se muestra el total sin desglose de IGV.
+  const totalEstimado = (detallesWatch ?? []).reduce((acc, item) => {
     const bruto = (Number(item.cantidad) || 0) * (Number(item.precioUnitario) || 0);
     const desc = Number(item.descuento) || 0;
     return acc + Math.max(0, bruto - desc);
   }, 0);
-  const subTotalGravado = totalConIgv / 1.18;
-  const igv18 = totalConIgv - subTotalGravado;
 
   async function onSubmit(values: OrdenServicioFormValues) {
     setErrorEnvio(null);
@@ -201,13 +317,18 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="space-y-6">
       {/* 1. IDENTIFICACIÓN DEL CLIENTE (DNI / RUC) */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2">
-            <UserCheck className="h-5 w-5 text-blue-600" />
-            <h2 className="text-base font-semibold text-slate-800">
-              1. Identificación del Cliente (RENIEC / SUNAT)
-            </h2>
+      <section className="card p-5 sm:p-6">
+        <div className="section-head">
+          <div className="flex items-center gap-3">
+            <div className="icon-badge">
+              <UserCheck className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                1. Identificación del Cliente
+              </h2>
+              <p className="text-xs text-slate-500">Documento, nombres y contacto del cliente.</p>
+            </div>
           </div>
 
           {estadoBusqueda && (
@@ -216,7 +337,7 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
                 estadoBusqueda.tipo === 'cache'
                   ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200'
                   : estadoBusqueda.tipo === 'externo'
-                    ? 'bg-blue-50 text-blue-700 ring-1 ring-blue-200'
+                    ? 'bg-brand-50 text-brand-700 ring-1 ring-brand-200'
                     : estadoBusqueda.tipo === 'manual'
                       ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-200'
                       : 'bg-red-50 text-red-700 ring-1 ring-red-200'
@@ -230,10 +351,10 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
           <div className="md:col-span-2">
-            <label className="mb-1 block text-xs font-medium text-slate-600">Tipo Doc.</label>
+            <label className="field-label">Tipo Doc.</label>
             <select
               {...register('cliente.tipoDocumento')}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              className="field-input"
             >
               <option value="DNI">DNI (8)</option>
               <option value="RUC">RUC (11)</option>
@@ -241,7 +362,7 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
           </div>
 
           <div className="md:col-span-4">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
+            <label className="field-label">
               Número de {tipoDocumento}
             </label>
             <div className="flex gap-2">
@@ -249,13 +370,13 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
                 {...register('cliente.numeroDocumento')}
                 maxLength={11}
                 placeholder={tipoDocumento === 'DNI' ? 'Ej. 72345678' : 'Ej. 20601234567'}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                className="field-input"
               />
               <button
                 type="button"
                 onClick={() => void ejecutarBusquedaDocumento()}
                 disabled={buscandoDoc}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-60"
+                className="btn-primary shrink-0 px-4 py-2.5"
               >
                 {buscandoDoc ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
@@ -270,186 +391,373 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
             )}
           </div>
 
-          <div className={tipoDocumento === 'DNI' ? 'md:col-span-6' : 'md:col-span-6'}>
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              {tipoDocumento === 'DNI' ? 'Nombres' : 'Razón Social'}
+          <div className="md:col-span-6">
+            <label className="field-label">
+              {tipoDocumento === 'DNI' ? 'Nombres y Apellidos' : 'Razón Social'}
             </label>
             <input
               {...register('cliente.nombres')}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              placeholder={
+                tipoDocumento === 'DNI' ? 'Ej. Juan Carlos Pérez Gómez' : 'Ej. Inversiones ABC S.A.C.'
+              }
+              className="field-input"
             />
             {errors.cliente?.nombres && (
               <p className="mt-1 text-xs text-red-600">{errors.cliente.nombres.message}</p>
             )}
           </div>
 
-          {tipoDocumento === 'DNI' ? (
-            <>
-              <div className="md:col-span-3">
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  Apellido Paterno
-                </label>
-                <input
-                  {...register('cliente.apellidoPaterno')}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-                />
-                {errors.cliente?.apellidoPaterno && (
-                  <p className="mt-1 text-xs text-red-600">
-                    {errors.cliente.apellidoPaterno.message}
-                  </p>
-                )}
-              </div>
-
-              <div className="md:col-span-3">
-                <label className="mb-1 block text-xs font-medium text-slate-600">
-                  Apellido Materno
-                </label>
-                <input
-                  {...register('cliente.apellidoMaterno')}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-            </>
-          ) : (
+          {tipoDocumento === 'RUC' && (
             <div className="md:col-span-6">
-              <label className="mb-1 block text-xs font-medium text-slate-600">
-                Dirección Fiscal (SUNAT)
+              <label className="field-label">
+                Dirección Fiscal
               </label>
               <input
                 {...register('cliente.direccionFiscal')}
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+                className="field-input"
               />
             </div>
           )}
 
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
+          <div className="md:col-span-6">
+            <label className="field-label">
               Teléfono / WhatsApp
             </label>
             <input
-              {...register('cliente.telefono')}
+              {...registroTelefono}
+              onChange={(event) => {
+                event.target.value = normalizarTelefono(event.target.value);
+                void registroTelefono.onChange(event);
+              }}
+              inputMode="numeric"
+              autoComplete="tel"
               placeholder="Ej. 987654321"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              className="field-input"
             />
+            <p className="mt-1 text-xs text-slate-400">Celular de 9 dígitos, empieza con 9.</p>
             {errors.cliente?.telefono && (
               <p className="mt-1 text-xs text-red-600">{errors.cliente.telefono.message}</p>
-            )}
-          </div>
-
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Correo Electrónico
-            </label>
-            <input
-              {...register('cliente.correo')}
-              type="email"
-              placeholder="cliente@correo.com"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-            {errors.cliente?.correo && (
-              <p className="mt-1 text-xs text-red-600">{errors.cliente.correo.message}</p>
             )}
           </div>
         </div>
       </section>
 
-      {/* 2. DATOS DEL EQUIPO Y DIAGNÓSTICO INICIAL */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3">
-          <Laptop className="h-5 w-5 text-blue-600" />
-          <h2 className="text-base font-semibold text-slate-800">
-            2. Datos del Equipo, Asignación y Falla Reportada
-          </h2>
+      {/* 2. EQUIPOS RECIBIDOS (uno o varios por orden) */}
+      <section className="card p-5 sm:p-6">
+        <div className="section-head">
+          <div className="flex items-center gap-3">
+            <div className="icon-badge">
+              <Laptop className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                2. Equipos Recibidos
+              </h2>
+              <p className="text-xs text-slate-500">
+                Una sola orden puede agrupar hasta {MAX_EQUIPOS} equipos con el mismo código y QR.
+              </p>
+            </div>
+          </div>
+          <span className="ml-auto inline-flex items-center gap-1.5 rounded-full bg-brand-50 px-3 py-1 text-xs font-semibold text-brand-800 ring-1 ring-brand-100">
+            <UserCheck className="h-3.5 w-3.5" />
+            Responsable: {sesion?.usuario.nombreCompleto ?? '—'}
+          </span>
+        </div>
+
+        <div className="space-y-4">
+          {equiposFields.map((field, index) => {
+            const equipoActual = equiposWatch?.[index];
+            const tipoSeleccionado = equipoActual?.tipoEquipoId ?? field.tipoEquipoId;
+            const marcasPermitidas = marcasDisponibles(tipoSeleccionado);
+            const tipoNombre = normalizarTexto(
+              catalogos.tiposEquipo.find((t) => t.id === tipoSeleccionado)?.nombre ?? ''
+            );
+            const requiereClave = TIPOS_CON_CLAVE.includes(tipoNombre);
+            const marcaSeleccionadaId = equipoActual?.marcaId ?? field.marcaId;
+            const esMarcaOtro =
+              normalizarTexto(
+                catalogos.marcas.find((m) => m.id === marcaSeleccionadaId)?.nombre ?? ''
+              ) === normalizarTexto(MARCA_OTRO);
+            const registroTipo = register(`equipos.${index}.tipoEquipoId`, {
+              valueAsNumber: true,
+            });
+            const errorEquipo = errors.equipos?.[index];
+
+            return (
+              <div
+                key={field.id}
+                className="rounded-2xl border border-slate-200 bg-slate-50/60 p-4"
+              >
+                <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand-800 text-xs font-bold text-white">
+                      {index + 1}
+                    </span>
+                    <h3 className="text-sm font-bold text-slate-900">
+                      Equipo {index + 1}
+                      {equipoActual?.modelo ? (
+                        <span className="ml-2 font-medium text-slate-500">
+                          {equipoActual.modelo}
+                        </span>
+                      ) : null}
+                    </h3>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {index > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => copiarFallaDesdePrimero(index)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 transition hover:border-brand-300 hover:text-brand-800"
+                        title="Copiar la falla reportada del equipo 1"
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        Copiar falla del equipo 1
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => removeEquipo(index)}
+                      disabled={equiposFields.length === 1}
+                      className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-semibold text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+                      title="Quitar este equipo de la orden"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Quitar
+                    </button>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
+                  <div className="md:col-span-3">
+                    <label className="field-label">Tipo de Equipo</label>
+                    <select
+                      {...registroTipo}
+                      onChange={(event) => {
+                        void registroTipo.onChange(event);
+                        cambiarTipoEquipo(index, event.target.value);
+                      }}
+                      className="field-input"
+                    >
+                      {catalogos.tiposEquipo.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.nombre}
+                        </option>
+                      ))}
+                    </select>
+                    {errorEquipo?.tipoEquipoId && (
+                      <p className="mt-1 text-xs text-red-600">
+                        {errorEquipo.tipoEquipoId.message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="md:col-span-3">
+                    <label className="field-label">Marca</label>
+                    <select
+                      {...register(`equipos.${index}.marcaId`, { valueAsNumber: true })}
+                      className="field-input"
+                    >
+                      {marcasPermitidas.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.nombre}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="md:col-span-3">
+                    <label className="field-label">Modelo</label>
+                    <input
+                      {...register(`equipos.${index}.modelo`)}
+                      placeholder={esMarcaOtro ? 'Ej. Ensamblado Core i5 / Ryzen 5' : 'Ej. IdeaPad Slim 3'}
+                      className="field-input"
+                    />
+                    {errorEquipo?.modelo && (
+                      <p className="mt-1 text-xs text-red-600">{errorEquipo.modelo.message}</p>
+                    )}
+                    {esMarcaOtro && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        PC armada: describa la configuración en Modelo.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="md:col-span-3">
+                    <label className="field-label">Color</label>
+                    <input
+                      {...register(`equipos.${index}.color`)}
+                      placeholder="Gris / Negro"
+                      className="field-input"
+                    />
+                  </div>
+
+                  <div className={requiereClave ? 'md:col-span-6' : 'md:col-span-12'}>
+                    <label className="field-label">Accesorios Entregados</label>
+                    <input
+                      {...register(`equipos.${index}.accesoriosEntregados`)}
+                      placeholder="Cargador original, mochila, mouse..."
+                      className="field-input"
+                    />
+                  </div>
+
+                  {requiereClave && (
+                    <div className="md:col-span-6">
+                      <label className="field-label">Clave / Patrón de Acceso</label>
+                      <input
+                        {...register(`equipos.${index}.claveAccesoEquipo`)}
+                        placeholder="PIN / Contraseña / Sin clave"
+                        className="field-input"
+                      />
+                    </div>
+                  )}
+
+                  <div className="md:col-span-6">
+                    <label className="field-label">Falla Reportada por el Cliente</label>
+                    <textarea
+                      {...register(`equipos.${index}.fallaReportada`)}
+                      rows={2}
+                      placeholder="Ej. No enciende al presionar botón power, parpadea LED de carga..."
+                      className="field-input"
+                    />
+                    {errorEquipo?.fallaReportada && (
+                      <p className="mt-1 text-xs text-red-600">
+                        {errorEquipo.fallaReportada.message}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="md:col-span-6">
+                    <label className="field-label">Diagnóstico Preliminar del Técnico</label>
+                    <textarea
+                      {...register(`equipos.${index}.diagnosticoTecnico`)}
+                      rows={2}
+                      placeholder="Observación técnica inicial en recepción..."
+                      className="field-input"
+                    />
+                  </div>
+
+                  <div className="md:col-span-12">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
+                      <input
+                        type="checkbox"
+                        {...register(`equipos.${index}.esGarantiaTienda`)}
+                        className="h-4 w-4 rounded border-slate-300 accent-brand-700"
+                      />
+                      Equipo ingresa por Garantía de Tienda
+                    </label>
+                  </div>
+                </div>
+
+                <details className="group mt-3 rounded-xl border border-slate-200 bg-white" open={index === 0}>
+                  <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2.5 text-xs font-bold uppercase tracking-wide text-slate-600">
+                    <span className="flex items-center gap-1.5">
+                      <ClipboardList className="h-3.5 w-3.5 text-brand-700" />
+                      Checklist físico del equipo {index + 1}
+                      <span className="font-medium normal-case tracking-normal text-slate-400">
+                        ({catalogos.itemsChecklist.length} ítems)
+                      </span>
+                    </span>
+                    <span className="text-[11px] font-medium normal-case tracking-normal text-brand-700 group-open:hidden">
+                      Mostrar
+                    </span>
+                    <span className="hidden text-[11px] font-medium normal-case tracking-normal text-brand-700 group-open:inline">
+                      Ocultar
+                    </span>
+                  </summary>
+                  <div className="divide-y divide-slate-100 border-t border-slate-100 px-3 pb-2">
+                    {catalogos.itemsChecklist.map((item, itemIndex) => (
+                      <div
+                        key={item.id}
+                        className="grid grid-cols-1 items-center gap-3 py-2 md:grid-cols-12"
+                      >
+                        <div className="text-sm font-medium text-slate-700 md:col-span-5">
+                          {item.nombre}
+                        </div>
+                        <div className="md:col-span-3">
+                          <select
+                            {...register(
+                              `equipos.${index}.checklist.${itemIndex}.estadoItem`
+                            )}
+                            className="field-input-sm font-medium"
+                          >
+                            <option value="OK">OK (Conforme)</option>
+                            <option value="DANADO">DAÑADO / Rayado</option>
+                            <option value="FALTANTE">FALTANTE</option>
+                            <option value="NO_APLICA">NO APLICA</option>
+                          </select>
+                        </div>
+                        <div className="md:col-span-4">
+                          <input
+                            {...register(
+                              `equipos.${index}.checklist.${itemIndex}.observacion`
+                            )}
+                            placeholder="Observación física opcional..."
+                            className="field-input-sm"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={agregarEquipo}
+            disabled={equiposFields.length >= MAX_EQUIPOS}
+            className="btn-outline border-brand-200 text-brand-800 hover:bg-brand-50 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" />
+            Agregar otro equipo
+          </button>
+          <span className="text-xs text-slate-500">
+            {equiposFields.length} de {MAX_EQUIPOS} equipos en esta orden
+          </span>
+        </div>
+
+      </section>
+
+      {/* 3. ASIGNACIÓN, PRIORIDAD Y PLAZO (a nivel de toda la orden) */}
+      <section className="card p-5 sm:p-6">
+        <div className="section-head">
+          <div className="flex items-center gap-3">
+            <div className="icon-badge">
+              <Boxes className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                3. Asignación, Prioridad y Plazo
+              </h2>
+              <p className="text-xs text-slate-500">
+                Aplica a todos los equipos de esta orden: un solo estado y un solo QR.
+              </p>
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-600">Tipo de Equipo</label>
+          <div className="md:col-span-4">
+            <label className="field-label">Tipo de Intervención</label>
             <select
-              {...register('equipo.tipoEquipoId', { valueAsNumber: true })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              {...register('tipoIntervencion')}
+              className="field-input"
             >
-              {catalogos.tiposEquipo.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.nombre}
-                </option>
-              ))}
+              <option value="DIAGNOSTICO">Diagnóstico</option>
+              <option value="MANTENIMIENTO">Mantenimiento</option>
+              <option value="REPARACION">Reparación</option>
+              <option value="REPOTENCIACION">Repotenciación (upgrade)</option>
             </select>
-          </div>
-
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-600">Marca</label>
-            <select
-              {...register('equipo.marcaId', { valueAsNumber: true })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            >
-              {catalogos.marcas.map((m) => (
-                <option key={m.id} value={m.id}>
-                  {m.nombre}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-600">Modelo</label>
-            <input
-              {...register('equipo.modelo')}
-              placeholder="Ej. IdeaPad Slim 3"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-            {errors.equipo?.modelo && (
-              <p className="mt-1 text-xs text-red-600">{errors.equipo.modelo.message}</p>
-            )}
-          </div>
-
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Número de Serie (S/N)
-            </label>
-            <input
-              {...register('equipo.numeroSerie')}
-              placeholder="Ej. PF3X9K12"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="md:col-span-2">
-            <label className="mb-1 block text-xs font-medium text-slate-600">Color</label>
-            <input
-              {...register('equipo.color')}
-              placeholder="Gris / Negro"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
           </div>
 
           <div className="md:col-span-4">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Accesorios Entregados
-            </label>
-            <input
-              {...register('accesoriosEntregados')}
-              placeholder="Cargador original, mochila, mouse..."
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Clave / Patrón de Acceso
-            </label>
-            <input
-              {...register('claveAccesoEquipo')}
-              placeholder="PIN / Contraseña / Sin clave"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="md:col-span-3">
-            <label className="mb-1 block text-xs font-medium text-slate-600">Prioridad</label>
+            <label className="field-label">Prioridad</label>
             <select
               {...register('prioridad')}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              className="field-input"
             >
               <option value="BAJA">Baja</option>
               <option value="NORMAL">Normal</option>
@@ -459,141 +767,47 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
           </div>
 
           <div className="md:col-span-4">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Técnico Responsable
-            </label>
-            <select
-              {...register('usuarioAsignadoId', { valueAsNumber: true })}
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            >
-              {catalogos.tecnicos.map((tec) => (
-                <option key={tec.usuarioId} value={tec.usuarioId}>
-                  {tec.nombreCompleto} {tec.especialidad ? `(${tec.especialidad})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="md:col-span-4">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Fecha Estimada de Entrega
-            </label>
+            <label className="field-label">Fecha Estimada de Entrega</label>
             <input
               {...register('fechaEstimadaEntrega')}
               type="datetime-local"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
+              className="field-input"
             />
           </div>
-
-          <div className="flex items-end pb-2 md:col-span-4">
-            <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-slate-700">
-              <input
-                type="checkbox"
-                {...register('esGarantiaTienda')}
-                className="h-4 w-4 rounded border-slate-300 text-blue-600"
-              />
-              Equipo ingresa por Garantía de Tienda
-            </label>
-          </div>
-
-          <div className="md:col-span-6">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Falla Reportada por el Cliente
-            </label>
-            <textarea
-              {...register('fallaReportada')}
-              rows={2}
-              placeholder="Ej. No enciende al presionar botón power, parpadea LED de carga..."
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-            {errors.fallaReportada && (
-              <p className="mt-1 text-xs text-red-600">{errors.fallaReportada.message}</p>
-            )}
-          </div>
-
-          <div className="md:col-span-6">
-            <label className="mb-1 block text-xs font-medium text-slate-600">
-              Diagnóstico Preliminar del Técnico
-            </label>
-            <textarea
-              {...register('diagnosticoTecnico')}
-              rows={2}
-              placeholder="Observación técnica inicial en recepción..."
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-blue-500 focus:outline-none"
-            />
-          </div>
-        </div>
-      </section>
-
-      {/* 3. CHECKLIST FÍSICO DE RECEPCIÓN */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex items-center gap-2 border-b border-slate-100 pb-3">
-          <ClipboardList className="h-5 w-5 text-blue-600" />
-          <h2 className="text-base font-semibold text-slate-800">
-            3. Checklist de Estado Físico al Ingreso
-          </h2>
-        </div>
-
-        <div className="divide-y divide-slate-100">
-          {checklistFields.map((field, idx) => (
-            <div
-              key={field.id}
-              className="grid grid-cols-1 items-center gap-3 py-2.5 md:grid-cols-12"
-            >
-              <div className="text-sm font-medium text-slate-700 md:col-span-5">
-                {field.descripcion}
-              </div>
-              <div className="md:col-span-3">
-                <select
-                  {...register(`checklist.${idx}.estadoItem`)}
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium focus:border-blue-500 focus:outline-none"
-                >
-                  <option value="OK">OK (Conforme)</option>
-                  <option value="DANADO">DAÑADO / Rayado</option>
-                  <option value="FALTANTE">FALTANTE</option>
-                  <option value="NO_APLICA">NO APLICA</option>
-                </select>
-              </div>
-              <div className="md:col-span-4">
-                <input
-                  {...register(`checklist.${idx}.observacion`)}
-                  placeholder="Observación física opcional..."
-                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs focus:border-blue-500 focus:outline-none"
-                />
-              </div>
-            </div>
-          ))}
         </div>
       </section>
 
       {/* 4. DETALLE PRESUPUESTADO DE SERVICIOS Y REPUESTOS */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-          <div className="flex items-center gap-2">
-            <Wrench className="h-5 w-5 text-blue-600" />
-            <h2 className="text-base font-semibold text-slate-800">
-              4. Presupuesto Inicial / Servicios y Repuestos (PEN)
-            </h2>
+      <section className="card p-5 sm:p-6">
+        <div className="section-head">
+          <div className="flex items-center gap-3">
+            <div className="icon-badge">
+              <Wrench className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-slate-900">
+                4. Presupuesto Inicial / Servicios y Repuestos (PEN)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Presupuesto compartido de la orden (todos los equipos).
+              </p>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={agregarConcepto}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-blue-600 px-3 py-1.5 text-xs font-semibold text-blue-600 hover:bg-blue-50"
-          >
+          <button type="button" onClick={agregarConcepto} className="btn-outline border-brand-200 text-brand-800 hover:bg-brand-50">
             <Plus className="h-4 w-4" />
             Agregar Concepto
           </button>
         </div>
 
         {detalleFields.length === 0 ? (
-          <p className="rounded-lg bg-slate-50 p-4 text-center text-sm text-slate-500">
+          <p className="rounded-xl border border-dashed border-brand-200 bg-brand-50/50 p-6 text-center text-sm text-slate-500">
             Sin conceptos agregados aún. Puede agregar diagnóstico, mano de obra o repuestos ahora,
             o registrarlos luego tras la evaluación técnica.
           </p>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50/70 text-[11px] uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="py-2 pr-2">Servicio / Repuesto</th>
                   <th className="w-24 py-2 px-2">Cant.</th>
@@ -617,7 +831,7 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
                         <select
                           {...register(`detalles.${index}.conceptoId`, { valueAsNumber: true })}
                           onChange={(e) => handleConceptoChange(index, e.target.value)}
-                          className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs"
+                          className="field-input-sm"
                         >
                           {catalogos.conceptos.map((c) => (
                             <option key={c.conceptoId} value={c.conceptoId}>
@@ -633,7 +847,7 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
                           step="0.01"
                           min="0.01"
                           {...register(`detalles.${index}.cantidad`, { valueAsNumber: true })}
-                          className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                          className="field-input-sm"
                         />
                       </td>
                       <td className="py-2 px-2">
@@ -642,7 +856,7 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
                           step="0.01"
                           min="0"
                           {...register(`detalles.${index}.precioUnitario`, { valueAsNumber: true })}
-                          className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                          className="field-input-sm"
                         />
                       </td>
                       <td className="py-2 px-2">
@@ -651,7 +865,7 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
                           step="0.01"
                           min="0"
                           {...register(`detalles.${index}.descuento`, { valueAsNumber: true })}
-                          className="w-full rounded-lg border border-slate-300 px-2 py-1.5 text-xs"
+                          className="field-input-sm"
                         />
                       </td>
                       <td className="py-2 px-2 text-right font-semibold text-slate-700">
@@ -675,35 +889,29 @@ export function OrdenServicioForm({ catalogos, onOrdenEmitida }: Props) {
           </div>
         )}
 
-        <div className="mt-4 flex flex-col items-end gap-1 border-t border-slate-100 pt-4 text-sm">
-          <div className="flex w-64 justify-between text-slate-600">
-            <span>Op. Gravada:</span>
-            <span>S/ {subTotalGravado.toFixed(2)}</span>
-          </div>
-          <div className="flex w-64 justify-between text-slate-600">
-            <span>IGV (18%):</span>
-            <span>S/ {igv18.toFixed(2)}</span>
-          </div>
-          <div className="flex w-64 justify-between text-base font-bold text-slate-900">
-            <span>Total Estimado (PEN):</span>
-            <span>S/ {totalConIgv.toFixed(2)}</span>
+        <div className="mt-5 flex justify-end border-t border-slate-100 pt-5">
+          <div className="w-full max-w-xs rounded-2xl bg-gradient-to-br from-brand-950 to-brand-800 px-5 py-4 text-brand-100 shadow-lg shadow-brand-900/20">
+            <div className="flex items-center justify-between text-base font-bold text-white">
+              <span>Total Estimado</span>
+              <span>S/ {totalEstimado.toFixed(2)}</span>
+            </div>
           </div>
         </div>
       </section>
 
       {errorEnvio && (
-        <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+        <div className="rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700">
           {errorEnvio}
         </div>
       )}
 
-      <div className="flex justify-end gap-3">
-        <button
-          type="submit"
-          disabled={isSubmitting}
-          className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-sm font-semibold text-white shadow-sm hover:bg-blue-700 disabled:opacity-60"
-        >
-          {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
+      <div className="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center sm:justify-end">
+        <button type="submit" disabled={isSubmitting} className="btn-primary px-7 py-3.5 text-base">
+          {isSubmitting ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <Printer className="h-4 w-4" />
+          )}
           Emitir Orden de Servicio e Imprimir
         </button>
       </div>

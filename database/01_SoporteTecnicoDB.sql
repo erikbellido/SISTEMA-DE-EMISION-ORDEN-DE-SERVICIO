@@ -69,6 +69,8 @@ CREATE TABLE dbo.Usuarios (
     PasswordHash        VARCHAR(255) NOT NULL,
     Especialidad        VARCHAR(100) NULL,    -- Ej: Laptops, Impresoras, Redes
     Activo              BIT NOT NULL CONSTRAINT DF_Usuarios_Activo DEFAULT 1,
+    IntentosFallidos    INT NOT NULL CONSTRAINT DF_Usuarios_IntentosFallidos DEFAULT 0,
+    BloqueadoHasta      DATETIME2(0) NULL,
     CreadoPorUsuarioId  INT NULL,
     UltimoAcceso        DATETIME2(0) NULL,
     FechaCreacion       DATETIME2(0) NOT NULL CONSTRAINT DF_Usuarios_FechaCreacion DEFAULT SYSDATETIME(),
@@ -141,21 +143,23 @@ GO
 -- ============================================================================
 -- 4. ÓRDENES DE SERVICIO, CHECKLIST Y TRAZABILIDAD POR USUARIO
 -- ============================================================================
-CREATE SEQUENCE dbo.SeqOrdenServicioNumero
-    AS INT
-    START WITH 1
-    INCREMENT BY 1;
+CREATE TABLE dbo.CorrelativosAnuales (
+    Anio         INT NOT NULL PRIMARY KEY,
+    UltimoNumero INT NOT NULL
+);
 GO
 
 CREATE TABLE dbo.OrdenesServicio (
     OrdenServicioId         INT IDENTITY(1,1) PRIMARY KEY,
     CodigoOrden             VARCHAR(20) NOT NULL, -- Ej: OS-2026-00001
+    TokenSeguimiento        VARCHAR(16) NULL,      -- Acceso público al seguimiento (QR)
     ClienteId               INT NOT NULL,
     EquipoClienteId         INT NOT NULL,
     UsuarioReceptorId       INT NOT NULL,         -- Usuario autenticado que emitió la OS
     UsuarioAsignadoId       INT NOT NULL,         -- Técnico responsable del servicio
     EstadoActual            VARCHAR(25) NOT NULL CONSTRAINT DF_OS_EstadoActual DEFAULT 'RECIBIDO',
     Prioridad               VARCHAR(15) NOT NULL CONSTRAINT DF_OS_Prioridad DEFAULT 'NORMAL',
+    TipoIntervencion        VARCHAR(20) NOT NULL CONSTRAINT DF_OS_TipoIntervencion DEFAULT 'REPARACION',
     FallaReportada          VARCHAR(500) NOT NULL,
     DiagnosticoTecnico      VARCHAR(1000) NULL,
     AccesoriosEntregados    VARCHAR(300) NULL,
@@ -164,6 +168,7 @@ CREATE TABLE dbo.OrdenesServicio (
     FechaEstimadaEntrega    DATETIME2(0) NULL,
     FechaEntregaReal        DATETIME2(0) NULL,
     EsGarantiaTienda        BIT NOT NULL CONSTRAINT DF_OS_EsGarantia DEFAULT 0,
+    Version                 ROWVERSION NOT NULL,
 
     CONSTRAINT UQ_OS_CodigoOrden UNIQUE (CodigoOrden),
     CONSTRAINT FK_OS_Cliente FOREIGN KEY (ClienteId) REFERENCES dbo.Clientes(ClienteId),
@@ -176,8 +181,14 @@ CREATE TABLE dbo.OrdenesServicio (
             'EN_REPARACION', 'LISTO_PARA_ENTREGA', 'ENTREGADO', 'ANULADO'
         )
     ),
-    CONSTRAINT CK_OS_Prioridad CHECK (Prioridad IN ('BAJA', 'NORMAL', 'ALTA', 'URGENTE'))
+    CONSTRAINT CK_OS_Prioridad CHECK (Prioridad IN ('BAJA', 'NORMAL', 'ALTA', 'URGENTE')),
+    CONSTRAINT CK_OS_TipoIntervencion CHECK (TipoIntervencion IN ('MANTENIMIENTO', 'REPARACION', 'REPOTENCIACION', 'DIAGNOSTICO'))
 );
+GO
+
+CREATE UNIQUE INDEX UX_OrdenesServicio_TokenSeguimiento
+    ON dbo.OrdenesServicio (TokenSeguimiento)
+    WHERE TokenSeguimiento IS NOT NULL;
 GO
 
 CREATE INDEX IX_OrdenesServicio_Estado_Fecha
@@ -192,6 +203,27 @@ CREATE INDEX IX_OrdenesServicio_UsuarioAsignadoId
     ON dbo.OrdenesServicio(UsuarioAsignadoId, EstadoActual);
 GO
 
+-- Equipos incluidos en la orden (una orden puede recibir varios equipos)
+CREATE TABLE dbo.OrdenServicioEquipos (
+    OrdenServicioEquipoId   INT IDENTITY(1,1) PRIMARY KEY,
+    OrdenServicioId         INT NOT NULL,
+    EquipoClienteId         INT NOT NULL,
+    Posicion                INT NOT NULL CONSTRAINT DF_OSE_Posicion DEFAULT 1,
+    FallaReportada          VARCHAR(500) NOT NULL,
+    DiagnosticoTecnico      VARCHAR(1000) NULL,
+    AccesoriosEntregados    VARCHAR(300) NULL,
+    ClaveAccesoEquipo       VARCHAR(100) NULL,
+    EsGarantiaTienda        BIT NOT NULL CONSTRAINT DF_OSE_EsGarantia DEFAULT 0,
+
+    CONSTRAINT FK_OSE_Orden FOREIGN KEY (OrdenServicioId) REFERENCES dbo.OrdenesServicio(OrdenServicioId),
+    CONSTRAINT FK_OSE_Equipo FOREIGN KEY (EquipoClienteId) REFERENCES dbo.EquiposCliente(EquipoClienteId)
+);
+GO
+
+CREATE INDEX IX_OrdenServicioEquipos_Orden
+    ON dbo.OrdenServicioEquipos(OrdenServicioId);
+GO
+
 CREATE TABLE dbo.ItemsChecklist (
     ItemChecklistId     INT IDENTITY(1,1) PRIMARY KEY,
     Descripcion         VARCHAR(100) NOT NULL,
@@ -202,12 +234,14 @@ CREATE TABLE dbo.ItemsChecklist (
 GO
 
 CREATE TABLE dbo.OrdenChecklistRecepcion (
+    OrdenServicioEquipoId INT NOT NULL,
     OrdenServicioId     INT NOT NULL,
     ItemChecklistId     INT NOT NULL,
     EstadoItem          VARCHAR(20) NOT NULL,
     Observacion         VARCHAR(200) NULL,
 
-    CONSTRAINT PK_OrdenChecklist PRIMARY KEY (OrdenServicioId, ItemChecklistId),
+    CONSTRAINT PK_OrdenChecklist PRIMARY KEY (OrdenServicioEquipoId, ItemChecklistId),
+    CONSTRAINT FK_Checklist_Equipo FOREIGN KEY (OrdenServicioEquipoId) REFERENCES dbo.OrdenServicioEquipos(OrdenServicioEquipoId),
     CONSTRAINT FK_Checklist_OS FOREIGN KEY (OrdenServicioId) REFERENCES dbo.OrdenesServicio(OrdenServicioId),
     CONSTRAINT FK_Checklist_Item FOREIGN KEY (ItemChecklistId) REFERENCES dbo.ItemsChecklist(ItemChecklistId),
     CONSTRAINT CK_Checklist_Estado CHECK (EstadoItem IN ('OK', 'DANADO', 'FALTANTE', 'NO_APLICA'))
@@ -289,6 +323,7 @@ SELECT
     os.CodigoOrden,
     os.EstadoActual,
     os.Prioridad,
+    os.TipoIntervencion,
     os.FechaIngreso,
     os.FechaEstimadaEntrega,
     pCli.TipoDocumento AS ClienteTipoDocumento,
@@ -322,7 +357,7 @@ INNER JOIN dbo.TiposEquipo te ON ec.TipoEquipoId = te.TipoEquipoId
 INNER JOIN dbo.Marcas m ON ec.MarcaId = m.MarcaId
 LEFT JOIN dbo.DetalleOrdenServicio d ON os.OrdenServicioId = d.OrdenServicioId
 GROUP BY
-    os.OrdenServicioId, os.CodigoOrden, os.EstadoActual, os.Prioridad,
+    os.OrdenServicioId, os.CodigoOrden, os.EstadoActual, os.Prioridad, os.TipoIntervencion,
     os.FechaIngreso, os.FechaEstimadaEntrega,
     pCli.TipoDocumento, pCli.NumeroDocumento, pCli.Nombres, pCli.ApellidoPaterno, pCli.ApellidoMaterno, pCli.Telefono,
     uAsig.UsuarioId, pTec.Nombres, pTec.ApellidoPaterno,

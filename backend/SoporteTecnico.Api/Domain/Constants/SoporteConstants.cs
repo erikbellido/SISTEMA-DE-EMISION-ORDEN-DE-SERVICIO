@@ -1,5 +1,11 @@
 namespace SoporteTecnico.Api.Domain.Constants;
 
+public static class RolesSistema
+{
+    public const string JefeSoporte = "JEFE_SOPORTE";
+    public const string Tecnico = "TECNICO";
+}
+
 public static class TiposDocumento
 {
     public const string Dni = "DNI";
@@ -36,9 +42,9 @@ public static class EstadosOrdenServicio
 
     private static readonly Dictionary<string, string[]> TransicionesPermitidas = new()
     {
-        [Recibido] = [EnDiagnostico, Anulado],
-        [EnDiagnostico] = [EsperandoAprobacion, EnReparacion, Anulado],
-        [EsperandoAprobacion] = [EnReparacion, Anulado],
+        [Recibido] = [EnDiagnostico, EnReparacion, ListoParaEntrega, Anulado],
+        [EnDiagnostico] = [EsperandoAprobacion, EnReparacion, ListoParaEntrega, Anulado],
+        [EsperandoAprobacion] = [EnReparacion, ListoParaEntrega, Anulado],
         [EnReparacion] = [ListoParaEntrega, EsperandoAprobacion, Anulado],
         [ListoParaEntrega] = [Entregado, EnReparacion],
         [Entregado] = [],
@@ -48,6 +54,16 @@ public static class EstadosOrdenServicio
     public static bool EsTransicionValida(string estadoActual, string estadoNuevo) =>
         TransicionesPermitidas.TryGetValue(estadoActual, out var permitidos) &&
         permitidos.Contains(estadoNuevo, StringComparer.Ordinal);
+}
+
+public static class TiposIntervencion
+{
+    public const string Mantenimiento = "MANTENIMIENTO";
+    public const string Reparacion = "REPARACION";
+    public const string Repotenciacion = "REPOTENCIACION";
+    public const string Diagnostico = "DIAGNOSTICO";
+
+    public static readonly string[] Todos = [Mantenimiento, Reparacion, Repotenciacion, Diagnostico];
 }
 
 public static class PrioridadesOrden
@@ -74,4 +90,17 @@ public static class TiposConcepto
 {
     public const string Servicio = "SERVICIO";
     public const string Repuesto = "REPUESTO";
+}
+
+public static class TelefonosPeru
+{
+    public const string Mensaje = "El teléfono debe ser un celular peruano de 9 dígitos que empiece con 9.";
+
+    /// <summary>Celular peruano: exactamente 9 dígitos y empieza con 9.</summary>
+    public static bool EsCelularValido(string? valor)
+    {
+        if (string.IsNullOrWhiteSpace(valor)) return false;
+        var numero = valor.Trim();
+        return numero.Length == 9 && numero[0] == '9' && numero.All(char.IsDigit);
+    }
 }

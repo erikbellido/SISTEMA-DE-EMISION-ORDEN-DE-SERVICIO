@@ -1,5 +1,10 @@
 export type TipoDocumento = 'DNI' | 'RUC';
 export type PrioridadOrden = 'BAJA' | 'NORMAL' | 'ALTA' | 'URGENTE';
+export type TipoIntervencionOrden =
+  | 'DIAGNOSTICO'
+  | 'MANTENIMIENTO'
+  | 'REPARACION'
+  | 'REPOTENCIACION';
 export type EstadoChecklistItem = 'OK' | 'DANADO' | 'FALTANTE' | 'NO_APLICA';
 
 export interface ClienteDocumentoDto {
@@ -46,13 +51,37 @@ export interface CatalogosRecepcion {
   tecnicos: TecnicoResumen[];
 }
 
+export interface EquipoDetalleOrden {
+  ordenServicioEquipoId: number;
+  equipoClienteId: number;
+  tipoEquipo: string;
+  marca: string;
+  modelo: string;
+  numeroSerie: string | null;
+  color: string | null;
+  fallaReportada: string;
+  diagnosticoTecnico: string | null;
+  accesoriosEntregados: string | null;
+  claveAccesoEquipo: string | null;
+  esGarantiaTienda: boolean;
+  checklist: Array<{
+    itemChecklistId: number;
+    descripcion: string;
+    estadoItem: EstadoChecklistItem;
+    observacion: string | null;
+  }>;
+}
+
 export interface OrdenServicioDto {
   ordenServicioId: number;
   codigoOrden: string;
+  tokenSeguimiento: string | null;
   estadoActual: string;
   prioridad: PrioridadOrden;
+  tipoIntervencion: TipoIntervencionOrden;
   fechaIngreso: string;
   fechaEstimadaEntrega: string | null;
+  fechaEntregaReal: string | null;
   esGarantiaTienda: boolean;
   fallaReportada: string;
   diagnosticoTecnico: string | null;
@@ -75,14 +104,9 @@ export interface OrdenServicioDto {
     numeroSerie: string | null;
     color: string | null;
   };
+  equipos: EquipoDetalleOrden[];
   receptorNombre: string;
   tecnicoAsignadoNombre: string;
-  checklist: Array<{
-    itemChecklistId: number;
-    descripcion: string;
-    estadoItem: EstadoChecklistItem;
-    observacion: string | null;
-  }>;
   detalles: Array<{
     detalleId: number;
     conceptoId: number;
@@ -109,4 +133,58 @@ export interface OrdenServicioDto {
     igv18: number;
     totalConIgv: number;
   };
+}
+
+export interface OrdenServicioResumen {
+  ordenServicioId: number;
+  codigoOrden: string;
+  estadoActual: string;
+  prioridad: PrioridadOrden;
+  fechaIngreso: string;
+  fechaEstimadaEntrega: string | null;
+  clienteNombre: string;
+  clienteTipoDocumento: TipoDocumento;
+  clienteNumeroDocumento: string;
+  equipoDescripcion: string;
+  tecnicoNombre: string;
+  totalConIgv: number;
+  esGarantiaTienda: boolean;
+  usuarioAsignadoId: number;
+  usuarioReceptorId: number;
+  equiposCantidad: number;
+}
+
+export interface ConceptoAdmin {
+  conceptoId: number;
+  tipoConcepto: 'SERVICIO' | 'REPUESTO';
+  codigo: string;
+  descripcion: string;
+  precioBase: number;
+  activo: boolean;
+}
+
+export interface CatalogosAdmin {
+  tiposEquipo: CatalogoItemSimple[];
+  marcas: CatalogoItemSimple[];
+  conceptos: ConceptoAdmin[];
+}
+
+// ---------------------------------------------------------------- Seguimiento
+
+export interface SeguimientoEstado {
+  estado: string;
+  fecha: string;
+}
+
+export interface SeguimientoOrden {
+  codigoOrden: string;
+  estadoActual: string;
+  tipoIntervencion: string;
+  fechaIngreso: string;
+  fechaEstimadaEntrega: string | null;
+  fechaEntregaReal: string | null;
+  clienteNombre: string;
+  equipos: string[];
+  esGarantiaTienda: boolean;
+  historial: SeguimientoEstado[];
 }

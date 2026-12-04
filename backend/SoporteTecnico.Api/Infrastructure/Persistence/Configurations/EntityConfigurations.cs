@@ -53,6 +53,7 @@ public sealed class UsuarioConfiguration : IEntityTypeConfiguration<Usuario>
         builder.Property(x => x.PasswordHash).HasMaxLength(255).IsUnicode(false).IsRequired();
         builder.Property(x => x.Especialidad).HasMaxLength(100).IsUnicode(false);
         builder.Property(x => x.Activo).HasDefaultValue(true);
+        builder.Property(x => x.BloqueadoHasta).HasColumnType("datetime2(0)");
         builder.Property(x => x.UltimoAcceso).HasColumnType("datetime2(0)");
         builder.Property(x => x.FechaCreacion).HasColumnType("datetime2(0)").HasDefaultValueSql("SYSDATETIME()");
 
@@ -134,8 +135,10 @@ public sealed class OrdenServicioConfiguration : IEntityTypeConfiguration<OrdenS
         builder.HasKey(x => x.OrdenServicioId);
 
         builder.Property(x => x.CodigoOrden).HasMaxLength(20).IsUnicode(false).IsRequired();
+        builder.Property(x => x.TokenSeguimiento).HasMaxLength(16).IsUnicode(false);
         builder.Property(x => x.EstadoActual).HasMaxLength(25).IsUnicode(false).IsRequired();
         builder.Property(x => x.Prioridad).HasMaxLength(15).IsUnicode(false).IsRequired();
+        builder.Property(x => x.TipoIntervencion).HasMaxLength(20).IsUnicode(false).IsRequired();
         builder.Property(x => x.FallaReportada).HasMaxLength(500).IsUnicode(false).IsRequired();
         builder.Property(x => x.DiagnosticoTecnico).HasMaxLength(1000).IsUnicode(false);
         builder.Property(x => x.AccesoriosEntregados).HasMaxLength(300).IsUnicode(false);
@@ -143,13 +146,38 @@ public sealed class OrdenServicioConfiguration : IEntityTypeConfiguration<OrdenS
         builder.Property(x => x.FechaIngreso).HasColumnType("datetime2(0)").HasDefaultValueSql("SYSDATETIME()");
         builder.Property(x => x.FechaEstimadaEntrega).HasColumnType("datetime2(0)");
         builder.Property(x => x.FechaEntregaReal).HasColumnType("datetime2(0)");
+        builder.Property(x => x.Version).IsRowVersion();
 
         builder.HasIndex(x => x.CodigoOrden).IsUnique().HasDatabaseName("UQ_OS_CodigoOrden");
+        builder.HasIndex(x => x.TokenSeguimiento)
+            .IsUnique()
+            .HasFilter("[TokenSeguimiento] IS NOT NULL")
+            .HasDatabaseName("UX_OrdenesServicio_TokenSeguimiento");
 
         builder.HasOne(x => x.Cliente).WithMany(c => c.OrdenesServicio).HasForeignKey(x => x.ClienteId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.EquipoCliente).WithMany(e => e.OrdenesServicio).HasForeignKey(x => x.EquipoClienteId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.UsuarioReceptor).WithMany().HasForeignKey(x => x.UsuarioReceptorId).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(x => x.UsuarioAsignado).WithMany().HasForeignKey(x => x.UsuarioAsignadoId).OnDelete(DeleteBehavior.Restrict);
+    }
+}
+
+public sealed class OrdenServicioEquipoConfiguration : IEntityTypeConfiguration<OrdenServicioEquipo>
+{
+    public void Configure(EntityTypeBuilder<OrdenServicioEquipo> builder)
+    {
+        builder.ToTable("OrdenServicioEquipos", "dbo");
+        builder.HasKey(x => x.OrdenServicioEquipoId);
+
+        builder.Property(x => x.FallaReportada).HasMaxLength(500).IsUnicode(false).IsRequired();
+        builder.Property(x => x.DiagnosticoTecnico).HasMaxLength(1000).IsUnicode(false);
+        builder.Property(x => x.AccesoriosEntregados).HasMaxLength(300).IsUnicode(false);
+        builder.Property(x => x.ClaveAccesoEquipo).HasMaxLength(100).IsUnicode(false);
+        builder.Property(x => x.Posicion).HasDefaultValue(1);
+
+        builder.HasIndex(x => x.OrdenServicioId);
+
+        builder.HasOne(x => x.OrdenServicio).WithMany(o => o.Equipos).HasForeignKey(x => x.OrdenServicioId);
+        builder.HasOne(x => x.EquipoCliente).WithMany().HasForeignKey(x => x.EquipoClienteId).OnDelete(DeleteBehavior.Restrict);
     }
 }
 
@@ -170,11 +198,12 @@ public sealed class OrdenChecklistRecepcionConfiguration : IEntityTypeConfigurat
     public void Configure(EntityTypeBuilder<OrdenChecklistRecepcion> builder)
     {
         builder.ToTable("OrdenChecklistRecepcion", "dbo");
-        builder.HasKey(x => new { x.OrdenServicioId, x.ItemChecklistId });
+        builder.HasKey(x => new { x.OrdenServicioEquipoId, x.ItemChecklistId });
 
         builder.Property(x => x.EstadoItem).HasMaxLength(20).IsUnicode(false).IsRequired();
         builder.Property(x => x.Observacion).HasMaxLength(200).IsUnicode(false);
 
+        builder.HasOne(x => x.OrdenServicioEquipo).WithMany(e => e.Checklist).HasForeignKey(x => x.OrdenServicioEquipoId);
         builder.HasOne(x => x.OrdenServicio).WithMany(o => o.ChecklistRecepcion).HasForeignKey(x => x.OrdenServicioId);
         builder.HasOne(x => x.ItemChecklist).WithMany().HasForeignKey(x => x.ItemChecklistId).OnDelete(DeleteBehavior.Restrict);
     }

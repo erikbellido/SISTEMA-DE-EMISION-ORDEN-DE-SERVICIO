@@ -1,4 +1,6 @@
+using System.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using SoporteTecnico.Api.Domain.Entities;
 
 namespace SoporteTecnico.Api.Infrastructure.Persistence;
@@ -22,23 +24,50 @@ public sealed class SoporteTecnicoDbContext(DbContextOptions<SoporteTecnicoDbCon
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
-
-        modelBuilder.HasSequence<int>("SeqOrdenServicioNumero", "dbo")
-            .StartsAt(1)
-            .IncrementsBy(1);
-
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(SoporteTecnicoDbContext).Assembly);
     }
 
     /// <summary>
-    /// Obtiene de forma atómica el siguiente correlativo desde la secuencia SQL Server.
+    /// Asigna de forma atómica el siguiente correlativo del año (tabla dbo.CorrelativosAnuales),
+    /// de modo que la numeración reinicia cada enero (OS-2027-00001).
+    /// El MERGE con HOLDLOCK evita duplicados aunque dos emisiones ocurran a la vez.
     /// </summary>
-    public async Task<int> ObtenerSiguienteCorrelativoOrdenAsync(CancellationToken ct = default)
+    public async Task<int> ObtenerSiguienteCorrelativoAnualAsync(int anio, CancellationToken ct = default)
     {
-        var result = await Database
-            .SqlQueryRaw<int>("SELECT NEXT VALUE FOR dbo.SeqOrdenServicioNumero AS [Value]")
-            .SingleAsync(ct);
+        var connection = Database.GetDbConnection();
+        var abrimosConexion = connection.State != ConnectionState.Open;
 
-        return result;
+        if (abrimosConexion)
+        {
+            await Database.OpenConnectionAsync(ct);
+        }
+
+        try
+        {
+            await using var command = connection.CreateCommand();
+            command.CommandText = """
+                MERGE dbo.CorrelativosAnuales WITH (HOLDLOCK) AS destino
+                USING (SELECT @anio AS Anio) AS origen ON destino.Anio = origen.Anio
+                WHEN MATCHED THEN UPDATE SET destino.UltimoNumero = destino.UltimoNumero + 1
+                WHEN NOT MATCHED THEN INSERT (Anio, UltimoNumero) VALUES (origen.Anio, 1)
+                OUTPUT INSERTED.UltimoNumero;
+                """;
+            command.Transaction = Database.CurrentTransaction?.GetDbTransaction();
+
+            var parametro = command.CreateParameter();
+            parametro.ParameterName = "@anio";
+            parametro.Value = anio;
+            command.Parameters.Add(parametro);
+
+            var valor = await command.ExecuteScalarAsync(ct);
+            return Convert.ToInt32(valor);
+        }
+        finally
+        {
+            if (abrimosConexion)
+            {
+                await Database.CloseConnectionAsync();
+            }
+        }
     }
 }

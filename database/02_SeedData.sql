@@ -28,12 +28,14 @@ BEGIN
     DECLARE @RolTecId      TINYINT = (SELECT RolId FROM dbo.Roles WHERE Codigo = 'TECNICO');
 
     INSERT INTO dbo.Usuarios (PersonaId, RolId, NombreUsuario, PasswordHash, Especialidad, Activo, CreadoPorUsuarioId)
-    VALUES (@PersonaJefeId, @RolJefeId, 'cmendoza', '$2a$11$DEMO_HASH_REEMPLAZAR_EN_PROD', 'Gestión / Diagnóstico Avanzado', 1, NULL);
+    VALUES (@PersonaJefeId, @RolJefeId, 'cmendoza', 'pbkdf2-sha256$100000$4UalgB7CTo5FTuq3fHhttA==$svrAtnD9ewWAQTO3LD6Dye/6OmDLyDtZ9MxtC3mFnFE=', 'Gestión / Diagnóstico Avanzado', 1, NULL);
+    -- Contraseña demo del jefe: Jefe2026!  (CAMBIAR EN PRODUCCIÓN)
 
     DECLARE @JefeUsuarioId INT = SCOPE_IDENTITY();
 
     INSERT INTO dbo.Usuarios (PersonaId, RolId, NombreUsuario, PasswordHash, Especialidad, Activo, CreadoPorUsuarioId)
-    VALUES (@PersonaTecId, @RolTecId, 'eparco', '$2a$11$DEMO_HASH_REEMPLAZAR_EN_PROD', 'Laptops, Placas y Redes', 1, @JefeUsuarioId);
+    VALUES (@PersonaTecId, @RolTecId, 'eparco', 'pbkdf2-sha256$100000$VEWWIJ+U3H9FGF4c/eCa7A==$bL1Rcn2uBYhUTf4cbJ11mYzsGop/tnx+f9Pdx0TuoMY=', 'Laptops, Placas y Redes', 1, @JefeUsuarioId);
+    -- Contraseña demo del técnico: Tecnico2026!  (CAMBIAR EN PRODUCCIÓN)
 END
 GO
 
@@ -63,10 +65,12 @@ FROM (VALUES
     ('Apple'),
     ('Epson'),
     ('Canon'),
+    ('Brother'),
     ('LG'),
     ('Samsung'),
     ('MSI'),
-    ('Genérico / Compatible')
+    ('Genérico / Compatible'),
+    ('Otro / Ensamblado')
 ) AS v(Nombre)
 WHERE NOT EXISTS (SELECT 1 FROM dbo.Marcas m WHERE m.Nombre = v.Nombre);
 GO

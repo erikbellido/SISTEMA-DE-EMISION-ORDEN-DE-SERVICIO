@@ -29,10 +29,7 @@ public sealed class CrearOrdenServicioValidator : AbstractValidator<CrearOrdenSe
                 .MaximumLength(150);
 
             RuleFor(x => x.Cliente.ApellidoPaterno)
-                .NotEmpty()
-                .MaximumLength(80)
-                .When(x => x.Cliente.TipoDocumento == TiposDocumento.Dni)
-                .WithMessage("El apellido paterno es obligatorio para personas con DNI.");
+                .MaximumLength(80);
 
             RuleFor(x => x.Cliente.Correo)
                 .EmailAddress()
@@ -40,18 +37,37 @@ public sealed class CrearOrdenServicioValidator : AbstractValidator<CrearOrdenSe
                 .When(x => !string.IsNullOrWhiteSpace(x.Cliente.Correo));
 
             RuleFor(x => x.Cliente.Telefono)
-                .MaximumLength(20)
+                .Must(t => TelefonosPeru.EsCelularValido(t))
+                .WithMessage(TelefonosPeru.Mensaje)
                 .When(x => !string.IsNullOrWhiteSpace(x.Cliente.Telefono));
         });
 
-        RuleFor(x => x.Equipo).NotNull();
-        When(x => x.Equipo is not null, () =>
+        RuleFor(x => x.Equipos)
+            .NotEmpty()
+            .WithMessage("Registre al menos un equipo.")
+            .Must(e => e.Count <= 5)
+            .WithMessage("Puede registrar hasta 5 equipos por orden.");
+
+        RuleForEach(x => x.Equipos).ChildRules(equipo =>
         {
-            RuleFor(x => x.Equipo.TipoEquipoId).GreaterThan(0);
-            RuleFor(x => x.Equipo.MarcaId).GreaterThan(0);
-            RuleFor(x => x.Equipo.Modelo).NotEmpty().MaximumLength(100);
-            RuleFor(x => x.Equipo.NumeroSerie).MaximumLength(80);
-            RuleFor(x => x.Equipo.Color).MaximumLength(40);
+            equipo.RuleFor(e => e.TipoEquipoId).GreaterThan(0);
+            equipo.RuleFor(e => e.MarcaId).GreaterThan(0);
+            equipo.RuleFor(e => e.Modelo).NotEmpty().MaximumLength(100);
+            equipo.RuleFor(e => e.NumeroSerie).MaximumLength(80);
+            equipo.RuleFor(e => e.Color).MaximumLength(40);
+            equipo.RuleFor(e => e.FallaReportada).NotEmpty().MaximumLength(500);
+            equipo.RuleFor(e => e.DiagnosticoTecnico).MaximumLength(1000);
+            equipo.RuleFor(e => e.AccesoriosEntregados).MaximumLength(300);
+            equipo.RuleFor(e => e.ClaveAccesoEquipo).MaximumLength(100);
+
+            equipo.RuleForEach(e => e.Checklist).ChildRules(item =>
+            {
+                item.RuleFor(i => i.ItemChecklistId).GreaterThan(0);
+                item.RuleFor(i => i.EstadoItem)
+                    .Must(e => EstadosChecklist.Todos.Contains(e))
+                    .WithMessage("Estado de checklist inválido.");
+                item.RuleFor(i => i.Observacion).MaximumLength(200);
+            });
         });
 
         RuleFor(x => x.UsuarioReceptorId).GreaterThan(0);
@@ -61,22 +77,9 @@ public sealed class CrearOrdenServicioValidator : AbstractValidator<CrearOrdenSe
             .Must(p => PrioridadesOrden.Todas.Contains(p))
             .WithMessage("Prioridad inválida. Valores: BAJA, NORMAL, ALTA, URGENTE.");
 
-        RuleFor(x => x.FallaReportada)
-            .NotEmpty()
-            .MaximumLength(500);
-
-        RuleFor(x => x.DiagnosticoTecnico).MaximumLength(1000);
-        RuleFor(x => x.AccesoriosEntregados).MaximumLength(300);
-        RuleFor(x => x.ClaveAccesoEquipo).MaximumLength(100);
-
-        RuleForEach(x => x.Checklist).ChildRules(item =>
-        {
-            item.RuleFor(i => i.ItemChecklistId).GreaterThan(0);
-            item.RuleFor(i => i.EstadoItem)
-                .Must(e => EstadosChecklist.Todos.Contains(e))
-                .WithMessage("Estado de checklist inválido.");
-            item.RuleFor(i => i.Observacion).MaximumLength(200);
-        });
+        RuleFor(x => x.TipoIntervencion)
+            .Must(t => string.IsNullOrWhiteSpace(t) || TiposIntervencion.Todos.Contains(t.Trim().ToUpperInvariant()))
+            .WithMessage("Tipo de intervención inválido. Valores: MANTENIMIENTO, REPARACION, REPOTENCIACION, DIAGNOSTICO.");
 
         RuleForEach(x => x.Detalles).ChildRules(det =>
         {

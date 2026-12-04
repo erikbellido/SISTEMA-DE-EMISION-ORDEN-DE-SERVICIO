@@ -1,5 +1,163 @@
 @import "tailwindcss";
 
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Manrope", "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  --color-brand-50: #eef5ff;
+  --color-brand-100: #dbe8ff;
+  --color-brand-200: #bfd5ff;
+  --color-brand-300: #94b8ff;
+  --color-brand-400: #6293ff;
+  --color-brand-500: #3a70f2;
+  --color-brand-600: #2453d8;
+  --color-brand-700: #1b41b2;
+  --color-brand-800: #18368e;
+  --color-brand-900: #142b6f;
+  --color-brand-950: #0a1a45;
+
+  /* Acento tomado del arco naranja del logo TECSIN */
+  --color-accent-50: #fff7ed;
+  --color-accent-100: #ffedd5;
+  --color-accent-200: #fed7aa;
+  --color-accent-300: #fdba74;
+  --color-accent-400: #fb923c;
+  --color-accent-500: #f97316;
+  --color-accent-600: #ea580c;
+  --color-accent-700: #c2410c;
+  --color-accent-800: #9a3412;
+  --color-accent-900: #7c2d12;
+  --color-accent-950: #431407;
+}
+
+@layer base {
+  body {
+    @apply bg-slate-100 text-slate-800 antialiased;
+    background-image:
+      radial-gradient(1100px 520px at 50% -12%, #dfeaff 0%, rgba(223, 234, 255, 0) 62%),
+      linear-gradient(180deg, #f5f8fd 0%, #edf1f8 100%);
+    background-attachment: fixed;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+    letter-spacing: -0.015em;
+  }
+
+  ::selection {
+    @apply bg-brand-700 text-white;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-slate-200/80 bg-white shadow-[0_20px_45px_-30px_rgba(10,26,69,0.55)];
+  }
+
+  .field-label {
+    @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-wider text-slate-500;
+  }
+
+  .field-input {
+    @apply w-full rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-sm text-slate-800 placeholder:text-slate-400 transition focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-4 focus:ring-brand-500/10;
+  }
+
+  .field-input-sm {
+    @apply w-full rounded-lg border border-slate-200 bg-slate-50/70 px-2.5 py-1.5 text-xs text-slate-700 transition focus:border-brand-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/10;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-br from-accent-500 to-accent-700 px-5 py-2.5 text-sm font-semibold text-white shadow-lg shadow-accent-900/25 transition hover:from-accent-600 hover:to-accent-800 hover:shadow-accent-900/35 active:translate-y-px disabled:cursor-not-allowed disabled:opacity-60;
+  }
+
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-semibold text-slate-600 transition hover:border-accent-300 hover:bg-accent-50 hover:text-accent-800 disabled:opacity-60;
+  }
+
+  .card-hover {
+    @apply transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_24px_50px_-28px_rgba(10,26,69,0.5)];
+  }
+
+  .num {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .skeleton {
+    @apply animate-pulse rounded-xl bg-slate-200/70;
+  }
+
+  .section-head {
+    @apply mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4;
+  }
+
+  .icon-badge {
+    @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand-800 to-brand-600 text-white shadow-md shadow-brand-900/25;
+  }
+
+  .table-th {
+    @apply px-4 py-3 text-[11px] font-semibold uppercase tracking-wider text-slate-500;
+  }
+}
+
+/* ============================================================================
+   MICROINTERACCIONES
+   ============================================================================ */
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes bar-grow {
+  from {
+    transform: scaleY(0.05);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+.animate-fade-up {
+  animation: fade-up 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.animate-toast-in {
+  animation: toast-in 0.25s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.chart-bar {
+  transform-origin: bottom;
+  animation: bar-grow 0.65s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-fade-up,
+  .animate-toast-in,
+  .chart-bar,
+  .skeleton {
+    animation: none !important;
+  }
+}
+
 /* ============================================================================
    ESTILOS DE IMPRESIÓN OPTIMIZADOS PARA A5 (148mm) Y TICKET TÉRMICO (80mm)
    ============================================================================ */

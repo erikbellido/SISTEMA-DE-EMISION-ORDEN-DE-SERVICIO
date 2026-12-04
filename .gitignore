@@ -1,5 +1,10 @@
-﻿bin/
+bin/
 obj/
 node_modules/
 .vs/
 *.user
+dist/
+*.bak
+database/backups/
+appsettings.Development.json
+frontend/tsconfig.tsbuildinfo

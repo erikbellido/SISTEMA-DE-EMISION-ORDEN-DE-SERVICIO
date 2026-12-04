@@ -1,5 +1,8 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using System.Net.Mail;
+using SoporteTecnico.Api.Domain.Constants;
 using SoporteTecnico.Api.Infrastructure.Persistence;
 using SoporteTecnico.Api.Infrastructure.Services;
 
@@ -7,6 +10,7 @@ namespace SoporteTecnico.Api.Features.Clientes;
 
 [ApiController]
 [Route("api/clientes")]
+[Authorize]
 public sealed class ClientesController(
     IDocumentoIdentidadService documentoService,
     SoporteTecnicoDbContext dbContext) : ControllerBase
@@ -71,6 +75,24 @@ public sealed class ClientesController(
         if (cliente is null)
         {
             return NotFound();
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Telefono) && !TelefonosPeru.EsCelularValido(request.Telefono))
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Teléfono inválido",
+                Detail = TelefonosPeru.Mensaje
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Correo) && !MailAddress.TryCreate(request.Correo.Trim(), out _))
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Title = "Correo inválido",
+                Detail = "Ingrese un correo electrónico válido."
+            });
         }
 
         cliente.Persona.Telefono = string.IsNullOrWhiteSpace(request.Telefono) ? null : request.Telefono.Trim();
